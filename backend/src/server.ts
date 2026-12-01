@@ -8,6 +8,15 @@ const port = Number(process.env.PORT) || 3000;
 app.use(cors());
 app.use(express.json());
 
+function horaParaMinutos(hora: string): number {
+  const partes = hora.split(':').map(Number);
+  if (partes.length < 2 || partes.some((n) => Number.isNaN(n))) {
+    return -1;
+  }
+  const [h, m] = partes;
+  return h * 60 + m;
+}
+
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -202,6 +211,182 @@ app.put('/api/salas/:id', async (req, res) => {
     res.status(500).json({ erro: 'Erro ao editar sala.' });
   } finally {
     client.release();
+  }
+});
+
+app.get('/api/reservas', async (req, res) => {
+  const salaId = req.query.salaId ? Number(req.query.salaId) : null;
+  const data = req.query.data ? String(req.query.data).trim() : null;
+
+  try {
+    const filtros: string[] = [];
+    const params: unknown[] = [];
+
+    if (salaId && Number.isInteger(salaId) && salaId > 0) {
+      params.push(salaId);
+      filtros.push(`r.sala_id = $${params.length}`);
+    }
+
+    if (data) {
+      params.push(data);
+      filtros.push(`r.data_reserva = $${params.length}`);
+    }
+
+    const whereClause = filtros.length > 0 ? `WHERE ${filtros.join(' AND ')}` : '';
+
+    const result = await pool.query(
+      `SELECT
+         r.id,
+         r.sala_id,
+         s.nome AS sala_nome,
+         r.usuario_id,
+         u.nome AS usuario_nome,
+         TO_CHAR(r.data_reserva, 'YYYY-MM-DD') AS data,
+         TO_CHAR(r.hora_inicio, 'HH24:MI') AS hora_inicio,
+         TO_CHAR(r.hora_fim, 'HH24:MI') AS hora_fim,
+         r.status
+       FROM reservas r
+       JOIN salas s ON s.id = r.sala_id
+       JOIN usuarios u ON u.id = r.usuario_id
+       ${whereClause}
+       ORDER BY r.data_reserva DESC, r.hora_inicio ASC, r.id DESC`,
+      params
+    );
+
+    res.json(result.rows);
+  } catch {
+    res.status(500).json({ erro: 'Erro ao buscar reservas.' });
+  }
+});
+
+app.post('/api/reservas', async (req, res) => {
+  const salaId = Number(req.body?.salaId);
+  const usuarioId = Number(req.body?.usuarioId);
+  const data = String(req.body?.data ?? '').trim();
+  const horaInicio = String(req.body?.horaInicio ?? '').trim();
+  const horaFim = String(req.body?.horaFim ?? '').trim();
+
+  if (!Number.isInteger(salaId) || salaId <= 0 || !Number.isInteger(usuarioId) || usuarioId <= 0) {
+    res.status(400).json({ erro: 'Sala e usuário são obrigatórios.' });
+    return;
+  }
+
+  const inicioMin = horaParaMinutos(horaInicio);
+  const fimMin = horaParaMinutos(horaFim);
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || inicioMin < 0 || fimMin < 0 || fimMin <= inicioMin) {
+    res.status(400).json({ erro: 'Informe uma data válida e um horário de início menor que o de fim.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const salaRes = await client.query(
+      'SELECT id, nome, ativa FROM salas WHERE id = $1',
+      [salaId]
+    );
+    if (salaRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ erro: 'Sala não encontrada.' });
+      return;
+    }
+    if (!salaRes.rows[0].ativa) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ erro: 'Esta sala está inativa e não pode ser reservada.' });
+      return;
+    }
+
+    const usuarioRes = await client.query(
+      'SELECT id, nome FROM usuarios WHERE id = $1',
+      [usuarioId]
+    );
+    if (usuarioRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ erro: 'Usuário não encontrado.' });
+      return;
+    }
+
+    const conflitoRes = await client.query(
+      `SELECT id, hora_inicio, hora_fim
+       FROM reservas
+       WHERE sala_id = $1
+         AND data_reserva = $2
+         AND status = 'Ativa'
+         AND hora_inicio < $4::time
+         AND hora_fim > $3::time`,
+      [salaId, data, horaInicio, horaFim]
+    );
+
+    if (conflitoRes.rows.length > 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({
+        erro: 'Conflito de horário: esta sala já está reservada nesse período.',
+      });
+      return;
+    }
+
+    const inserida = await client.query(
+      `INSERT INTO reservas (sala_id, usuario_id, data_reserva, hora_inicio, hora_fim, status)
+       VALUES ($1, $2, $3, $4::time, $5::time, 'Ativa')
+       RETURNING
+         id,
+         sala_id,
+         usuario_id,
+         TO_CHAR(data_reserva, 'YYYY-MM-DD') AS data,
+         TO_CHAR(hora_inicio, 'HH24:MI') AS hora_inicio,
+         TO_CHAR(hora_fim, 'HH24:MI') AS hora_fim,
+         status`,
+      [salaId, usuarioId, data, horaInicio, horaFim]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      ...inserida.rows[0],
+      sala_nome: salaRes.rows[0].nome,
+      usuario_nome: usuarioRes.rows[0].nome,
+    });
+  } catch {
+    await client.query('ROLLBACK');
+    res.status(500).json({ erro: 'Erro ao criar reserva.' });
+  } finally {
+    client.release();
+  }
+});
+
+app.patch('/api/reservas/:id/cancelar', async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ erro: 'ID de reserva inválido.' });
+    return;
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE reservas
+       SET status = 'Cancelada'
+       WHERE id = $1
+       RETURNING
+         id,
+         sala_id,
+         usuario_id,
+         TO_CHAR(data_reserva, 'YYYY-MM-DD') AS data,
+         TO_CHAR(hora_inicio, 'HH24:MI') AS hora_inicio,
+         TO_CHAR(hora_fim, 'HH24:MI') AS hora_fim,
+         status`,
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ erro: 'Reserva não encontrada.' });
+      return;
+    }
+
+    res.json(result.rows[0]);
+  } catch {
+    res.status(500).json({ erro: 'Erro ao cancelar reserva.' });
   }
 });
 
