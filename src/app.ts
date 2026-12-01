@@ -16,6 +16,7 @@ interface UsuarioAPI {
   nome: string;
   email: string;
   tipo: TipoUsuario;
+  senhaTemporaria?: string;
 }
 
 interface ReservaAPI {
@@ -312,12 +313,53 @@ function renderPainel(): void {
   }
 }
 
+function renderAlterarSenha(): string {
+  return `<article class="panel"><div class="panel-head"><div><h2>Definir / alterar minha senha</h2><p>Atualize sua senha de acesso quando quiser.</p></div></div><form id="formSenha"><div class="form-grid"><div class="field full"><label for="senhaAtual">Senha atual</label><input id="senhaAtual" type="password" required placeholder="Digite sua senha atual"></div><div class="field"><label for="novaSenha">Nova senha</label><input id="novaSenha" type="password" required minlength="4" placeholder="Mínimo 4 caracteres"></div><div class="field"><label for="confirmarSenha">Confirmar nova senha</label><input id="confirmarSenha" type="password" required minlength="4" placeholder="Repita a nova senha"></div></div><div class="actions"><button class="btn secondary" type="submit">Salvar nova senha</button></div></form></article>`;
+}
+
+function bindAlterarSenha(): void {
+  document.querySelector<HTMLFormElement>('#formSenha')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!usuarioAtual) return;
+
+    const senhaAtualInput = document.querySelector<HTMLInputElement>('#senhaAtual')!;
+    const novaSenhaInput = document.querySelector<HTMLInputElement>('#novaSenha')!;
+    const confirmarSenhaInput = document.querySelector<HTMLInputElement>('#confirmarSenha')!;
+
+    const senhaAtual = senhaAtualInput.value;
+    const novaSenha = novaSenhaInput.value;
+    const confirmarSenha = confirmarSenhaInput.value;
+
+    if (novaSenha !== confirmarSenha) {
+      mostrar('A nova senha e a confirmação não coincidem.');
+      return;
+    }
+
+    try {
+      const resposta = await apiRequest<{ ok: boolean; mensagem: string }>(
+        `/api/usuarios/${usuarioAtual.id}/senha`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ senhaAtual, novaSenha }),
+        }
+      );
+
+      senhaAtualInput.value = '';
+      novaSenhaInput.value = '';
+      confirmarSenhaInput.value = '';
+      mostrar(resposta?.mensagem || 'Senha atualizada com sucesso!');
+    } catch (erro) {
+      mostrar(erro instanceof Error ? erro.message : 'Erro ao atualizar senha.');
+    }
+  });
+}
+
 function renderAdmin(): string {
-  return `<article class="panel"><div class="panel-head"><div><h2>Cadastrar sala</h2><p>Somente administradores podem alterar a estrutura.</p></div></div><form id="formSala"><div class="form-grid"><div class="field"><label for="nomeSala">Nome da sala</label><input id="nomeSala" required placeholder="Ex.: Sala Criativa"></div><div class="field"><label for="capacidade">Capacidade</label><input id="capacidade" type="number" min="1" required placeholder="10"></div><div class="field full"><label class="check"><input id="ativaSala" type="checkbox" checked> Sala ativa para reservas</label></div><div class="field full"><label>Recursos</label><div class="checks"><label class="check"><input type="checkbox" name="recursos" value="Projetor">Projetor</label><label class="check"><input type="checkbox" name="recursos" value="TV">TV</label><label class="check"><input type="checkbox" name="recursos" value="Ar-condicionado">Ar-condicionado</label></div></div></div><div class="actions"><button class="btn primary" type="submit">Cadastrar sala</button></div></form></article><article class="panel"><div class="panel-head"><div><h2>Cadastrar usuário</h2><p>Crie acessos de administradores ou usuários comuns.</p></div></div><form id="formUsuario"><div class="form-grid"><div class="field full"><label for="nomeUsuario">Nome</label><input id="nomeUsuario" required></div><div class="field full"><label for="emailUsuario">E-mail</label><input id="emailUsuario" type="email" required></div><div class="field full"><label for="senhaUsuario">Senha</label><input id="senhaUsuario" required></div><div class="field full"><label for="tipoUsuario">Perfil</label><select id="tipoUsuario"><option>Usuário Comum</option><option>Administrador</option></select></div></div><div class="actions"><button class="btn secondary" type="submit">Cadastrar usuário</button></div></form></article><article class="panel"><div class="panel-head"><div><h2>Salas e permissões</h2><p>Ative ou inative salas para os usuários.</p></div></div><div id="salas" class="room-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Usuários cadastrados</h2></div></div><div id="usuarios" class="user-list"></div></article><article class="panel full"><div class="panel-head"><div><h2>Todas as reservas</h2><p>Visão administrativa do sistema.</p></div></div><div id="reservas" class="reservation-list"></div></article>`;
+  return `<article class="panel"><div class="panel-head"><div><h2>Cadastrar sala</h2><p>Somente administradores podem alterar a estrutura.</p></div></div><form id="formSala"><div class="form-grid"><div class="field"><label for="nomeSala">Nome da sala</label><input id="nomeSala" required placeholder="Ex.: Sala Criativa"></div><div class="field"><label for="capacidade">Capacidade</label><input id="capacidade" type="number" min="1" required placeholder="10"></div><div class="field full"><label class="check"><input id="ativaSala" type="checkbox" checked> Sala ativa para reservas</label></div><div class="field full"><label>Recursos</label><div class="checks"><label class="check"><input type="checkbox" name="recursos" value="Projetor">Projetor</label><label class="check"><input type="checkbox" name="recursos" value="TV">TV</label><label class="check"><input type="checkbox" name="recursos" value="Ar-condicionado">Ar-condicionado</label></div></div></div><div class="actions"><button class="btn primary" type="submit">Cadastrar sala</button></div></form></article><article class="panel"><div class="panel-head"><div><h2>Cadastrar usuário</h2><p>Deixe a senha em branco para gerar uma senha temporária.</p></div></div><form id="formUsuario"><div class="form-grid"><div class="field full"><label for="nomeUsuario">Nome</label><input id="nomeUsuario" required></div><div class="field full"><label for="emailUsuario">E-mail</label><input id="emailUsuario" type="email" required></div><div class="field full"><label for="senhaUsuario">Senha inicial (opcional)</label><input id="senhaUsuario" type="password" placeholder="Vazio = gera senha temporária"></div><div class="field full"><label for="tipoUsuario">Perfil</label><select id="tipoUsuario"><option>Usuário Comum</option><option>Administrador</option></select></div></div><div class="actions"><button class="btn secondary" type="submit">Cadastrar usuário</button></div></form></article>${renderAlterarSenha()}<article class="panel"><div class="panel-head"><div><h2>Salas e permissões</h2><p>Ative ou inative salas para os usuários.</p></div></div><div id="salas" class="room-list"></div></article><article class="panel"><div class="panel-head"><div><h2>Usuários cadastrados</h2></div></div><div id="usuarios" class="user-list"></div></article><article class="panel full"><div class="panel-head"><div><h2>Todas as reservas</h2><p>Visão administrativa do sistema.</p></div></div><div id="reservas" class="reservation-list"></div></article>`;
 }
 
 function renderUsuario(): string {
-  return `<article class="panel full"><div class="panel-head"><div><h2>Salas disponíveis</h2><p>Você pode reservar somente salas ativas.</p></div></div><div id="salas" class="room-list room-grid"></div></article><article class="panel full"><div class="panel-head"><div><h2>Minhas reservas</h2><p>Consulte ou cancele seus próprios agendamentos.</p></div></div><div id="reservas" class="reservation-list"></div></article>`;
+  return `<article class="panel full"><div class="panel-head"><div><h2>Salas disponíveis</h2><p>Você pode reservar somente salas ativas.</p></div></div><div id="salas" class="room-list room-grid"></div></article><article class="panel full"><div class="panel-head"><div><h2>Minhas reservas</h2><p>Consulte ou cancele seus próprios agendamentos.</p></div></div><div id="reservas" class="reservation-list"></div></article>${renderAlterarSenha()}`;
 }
 
 function renderRodapeHorarios(salaId: number): string {
@@ -515,7 +557,7 @@ function bindAdmin(): void {
     const tipo = document.querySelector<HTMLSelectElement>('#tipoUsuario')!.value as TipoUsuario;
 
     try {
-      await apiRequest<UsuarioAPI>('/api/usuarios', {
+      const criado = await apiRequest<UsuarioAPI>('/api/usuarios', {
         method: 'POST',
         body: JSON.stringify({
           nome,
@@ -527,15 +569,23 @@ function bindAdmin(): void {
 
       await carregarDadosPainel();
       renderPainel();
+
+      if (criado?.senhaTemporaria) {
+        mostrar(
+          `Usuário criado! Senha temporária de ${criado.nome}: ${criado.senhaTemporaria}\nRepasse para o usuário definir a senha dele no primeiro acesso.`
+        );
+      }
     } catch (erro) {
       mostrar(erro instanceof Error ? erro.message : 'Erro ao cadastrar usuário.');
     }
   });
 
+  bindAlterarSenha();
   renderTudo();
 }
 
 function bindUsuario(): void {
+  bindAlterarSenha();
   renderTudo();
 }
 
