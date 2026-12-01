@@ -1,5 +1,34 @@
+const API_URL = 'https://meetsync-rzo7.onrender.com';
+
 type TipoUsuario = 'Administrador' | 'Usuário Comum';
 type StatusReserva = 'Ativa' | 'Cancelada';
+
+interface SalaAPI {
+  id: number;
+  nome: string;
+  capacidade: number;
+  ativa: boolean;
+  recursos: string[];
+}
+
+interface UsuarioAPI {
+  id: number;
+  nome: string;
+  email: string;
+  tipo: TipoUsuario;
+}
+
+interface ReservaAPI {
+  id: number;
+  sala_id: number;
+  sala_nome: string;
+  usuario_id: number;
+  usuario_nome: string;
+  data: string;
+  hora_inicio: string;
+  hora_fim: string;
+  status: StatusReserva;
+}
 
 class Recurso {
   constructor(
@@ -35,29 +64,17 @@ class Usuario {
     public tipo: TipoUsuario
   ) {}
 
-  cadastrar(
-    id: number,
-    nome: string,
-    email: string,
-    senha: string,
-    tipo: TipoUsuario
-  ): Usuario {
-    return tipo === 'Administrador'
-      ? new Administrador(id, nome, email, senha)
-      : new Usuario(id, nome, email, senha, tipo);
-  }
-
   consultarDisponibilidade(
     data: string,
     horario: string,
-    salas: Sala[],
-    reservas: Reserva[]
+    salasLista: Sala[],
+    reservasLista: Reserva[]
   ): Sala[] {
     const [horaInicio, horaFim] = horario.split('-');
 
-    return salas.filter((sala) =>
+    return salasLista.filter((sala) =>
       sala.ativa &&
-      !reservas.some((reserva) => {
+      !reservasLista.some((reserva) => {
         const conflito = new Reserva(
           0,
           data,
@@ -70,35 +87,6 @@ class Usuario {
         return conflito.validarConflito([reserva]);
       })
     );
-  }
-
-  reservarSala(
-    id: number,
-    data: string,
-    horaInicio: string,
-    horaFim: string,
-    sala: Sala,
-    reservas: Reserva[]
-  ): Reserva {
-    if (minutos(horaFim) <= minutos(horaInicio)) {
-      throw new Error('Informe um horário válido.');
-    }
-
-    const reserva = new Reserva(
-      id,
-      data,
-      horaInicio,
-      horaFim,
-      'Ativa',
-      this,
-      sala
-    ).criar();
-
-    if (reserva.validarConflito(reservas)) {
-      throw new Error('Conflito de horário: esta sala já está reservada nesse período.');
-    }
-
-    return reserva;
   }
 
   cancelarReserva(reserva: Reserva): void {
@@ -118,16 +106,6 @@ class Administrador extends Usuario {
     senha: string
   ) {
     super(id, nome, email, senha, 'Administrador');
-  }
-
-  cadastrarSala(
-    id: number,
-    nome: string,
-    capacidade: number,
-    ativa: boolean,
-    recursos: Recurso[] = []
-  ): Sala {
-    return new Sala(id, nome, capacidade, ativa, recursos);
   }
 
   ativarSala(sala: Sala): void {
@@ -150,11 +128,6 @@ class Reserva {
     public sala: Sala
   ) {}
 
-  criar(): Reserva {
-    this.status = 'Ativa';
-    return this;
-  }
-
   cancelar(): void {
     this.status = 'Cancelada';
   }
@@ -174,38 +147,92 @@ class Reserva {
   }
 }
 
-const usuarios: Usuario[] = [
-  new Administrador(
-    1,
-    'Administrador MeetSync',
-    'admin@meetsync.com',
-    'admin123'
-  ),
-  new Usuario(
-    2,
-    'Usuário Demonstração',
-    'usuario@meetsync.com',
-    'usuario123',
-    'Usuário Comum'
-  ),
-];
-
-const salas: Sala[] = [
-  new Sala(1, 'Sala Horizonte', 10, true, [
-    new Recurso(1, 'Projetor'),
-    new Recurso(2, 'TV'),
-  ]),
-  new Sala(2, 'Sala Aurora', 6, true, [
-    new Recurso(3, 'Ar-condicionado'),
-  ]),
-];
-
-const reservas: Reserva[] = [];
+let usuarios: Usuario[] = [];
+let salas: Sala[] = [];
+let reservas: Reserva[] = [];
 let usuarioAtual: Usuario | null = null;
-let proximoIdSala = 3;
-let proximoIdUsuario = 3;
-let proximoIdReserva = 1;
-let proximoIdRecurso = 4;
+
+function criarInstanciaUsuario(dados: UsuarioAPI): Usuario {
+  return dados.tipo === 'Administrador'
+    ? new Administrador(dados.id, dados.nome, dados.email, '')
+    : new Usuario(dados.id, dados.nome, dados.email, '', dados.tipo);
+}
+
+function mapearSalas(dadosSalas: SalaAPI[]): Sala[] {
+  return dadosSalas.map(
+    (s) =>
+      new Sala(
+        s.id,
+        s.nome,
+        s.capacidade,
+        Boolean(s.ativa),
+        (s.recursos ?? []).map((desc, idx) => new Recurso(idx + 1, desc))
+      )
+  );
+}
+
+function mapearReservas(dadosReservas: ReservaAPI[]): Reserva[] {
+  return dadosReservas.map((r) => {
+    const salaEncontrada =
+      salas.find((s) => s.id === r.sala_id) ??
+      new Sala(r.sala_id, r.sala_nome, 1, true, []);
+
+    const usuarioEncontrado =
+      usuarios.find((u) => u.id === r.usuario_id) ??
+      new Usuario(r.usuario_id, r.usuario_nome, '', '', 'Usuário Comum');
+
+    return new Reserva(
+      r.id,
+      r.data,
+      r.hora_inicio,
+      r.hora_fim,
+      r.status,
+      usuarioEncontrado,
+      salaEncontrada
+    );
+  });
+}
+
+async function apiRequest<T>(caminho: string, opcoes?: RequestInit): Promise<T> {
+  const resposta = await fetch(`${API_URL}${caminho}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(opcoes?.headers ?? {}),
+    },
+    ...opcoes,
+  });
+
+  const corpo = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok) {
+    const mensagemErro =
+      typeof corpo?.erro === 'string'
+        ? corpo.erro
+        : 'Não foi possível concluir a solicitação.';
+    throw new Error(mensagemErro);
+  }
+
+  return corpo as T;
+}
+
+async function carregarDadosPainel(): Promise<void> {
+  const [dadosSalas, dadosUsuarios, dadosReservas] = await Promise.all([
+    apiRequest<SalaAPI[]>('/api/salas'),
+    apiRequest<UsuarioAPI[]>('/api/usuarios'),
+    apiRequest<ReservaAPI[]>('/api/reservas'),
+  ]);
+
+  salas = mapearSalas(dadosSalas);
+  usuarios = dadosUsuarios.map(criarInstanciaUsuario);
+  reservas = mapearReservas(dadosReservas);
+
+  if (usuarioAtual) {
+    const atualizado = usuarios.find((u) => u.id === usuarioAtual!.id);
+    if (atualizado) {
+      usuarioAtual = atualizado;
+    }
+  }
+}
 
 function minutos(hora: string): number {
   const [h, m] = hora.split(':').map(Number);
@@ -237,19 +264,29 @@ function obterAdministradorAtual(): Administrador | null {
 function renderLogin(): void {
   document.querySelector<HTMLDivElement>('#app')!.innerHTML = `<main class="login-shell"><section class="login-card"><div class="eyebrow">Gestão inteligente de espaços</div><h1>MeetSync</h1><p class="login-subtitle">Entre para acessar o sistema de reserva de salas.</p><form id="formLogin"><div class="field"><label for="emailLogin">E-mail</label><input id="emailLogin" type="email" required placeholder="seu@email.com"></div><div class="field"><label for="senhaLogin">Senha</label><input id="senhaLogin" type="password" required placeholder="Sua senha"></div><button class="btn primary full-button" type="submit">Entrar no sistema</button></form><div class="demo-box"><strong>Acessos para demonstração</strong><br>Administrador: admin@meetsync.com / admin123<br>Usuário: usuario@meetsync.com / usuario123</div></section></main>`;
 
-  document.querySelector<HTMLFormElement>('#formLogin')!.addEventListener('submit', (evento) => {
+  document.querySelector<HTMLFormElement>('#formLogin')!.addEventListener('submit', async (evento) => {
     evento.preventDefault();
     const email = document.querySelector<HTMLInputElement>('#emailLogin')!.value.trim();
     const senha = document.querySelector<HTMLInputElement>('#senhaLogin')!.value;
-    const usuario = usuarios.find((item) => item.email === email && item.senha === senha);
+    const botao = evento.currentTarget as HTMLFormElement;
+    const submitBtn = botao.querySelector<HTMLButtonElement>('button[type="submit"]');
 
-    if (!usuario) {
-      mostrar('E-mail ou senha inválidos.');
-      return;
+    try {
+      if (submitBtn) submitBtn.disabled = true;
+
+      const autenticado = await apiRequest<UsuarioAPI>('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, senha }),
+      });
+
+      usuarioAtual = criarInstanciaUsuario(autenticado);
+      await carregarDadosPainel();
+      renderPainel();
+    } catch (erro) {
+      mostrar(erro instanceof Error ? erro.message : 'E-mail ou senha inválidos.');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
-
-    usuarioAtual = usuario;
-    renderPainel();
   });
 }
 
@@ -294,24 +331,38 @@ function renderSalas(): void {
   lista.innerHTML = visiveis.map((sala) => `<div class="room-card"><div class="room-top"><div><h3>${escapar(sala.nome)}</h3><p>Capacidade para ${sala.capacidade} pessoas</p></div><span class="badge ${sala.ativa ? 'active' : 'cancelled'}">${sala.ativa ? 'Ativa' : 'Inativa'}</span></div><div class="chips">${sala.consultarRecursos().map((r) => `<span class="chip">${escapar(r.descricao)}</span>`).join('') || '<span class="chip">Sem recursos</span>'}</div><div class="actions">${usuarioAtual?.ehAdministrador() ? `<button class="btn small ${sala.ativa ? 'danger' : 'ghost'}" data-toggle="${sala.id}">${sala.ativa ? 'Inativar' : 'Ativar'} sala</button>` : `<button class="btn small primary" data-reservar="${sala.id}">Reservar</button>`}</div></div>`).join('') || '<div class="empty">Nenhuma sala disponível.</div>';
 
   document.querySelectorAll<HTMLElement>('[data-toggle]').forEach((botao) => {
-    botao.addEventListener('click', () => {
+    botao.addEventListener('click', async () => {
       const sala = salas.find((item) => item.id === Number(botao.dataset.toggle));
       const administrador = obterAdministradorAtual();
 
       if (!sala || !administrador) return;
 
-      if (sala.ativa) {
-        administrador.inativarSala(sala);
-      } else {
-        administrador.ativarSala(sala);
-      }
+      const novoStatus = !sala.ativa;
 
-      renderPainel();
+      try {
+        await apiRequest(`/api/salas/${sala.id}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ ativa: novoStatus }),
+        });
+
+        if (novoStatus) {
+          administrador.ativarSala(sala);
+        } else {
+          administrador.inativarSala(sala);
+        }
+
+        await carregarDadosPainel();
+        renderPainel();
+      } catch (erro) {
+        mostrar(erro instanceof Error ? erro.message : 'Erro ao atualizar status da sala.');
+      }
     });
   });
 
   document.querySelectorAll<HTMLElement>('[data-reservar]').forEach((botao) => {
-    botao.addEventListener('click', () => criarReserva(Number(botao.dataset.reservar)));
+    botao.addEventListener('click', () => {
+      void criarReserva(Number(botao.dataset.reservar));
+    });
   });
 }
 
@@ -334,12 +385,21 @@ function renderReservas(): void {
   lista.innerHTML = visiveis.map((r) => `<div class="reservation-card"><div class="reservation-top"><div><strong>${escapar(r.sala.nome)}</strong><p>${dataBR(r.data)} · ${r.horaInicio}–${r.horaFim} · ${escapar(r.usuario.nome)}</p></div><span class="badge ${r.status === 'Ativa' ? 'active' : 'cancelled'}">${r.status}</span></div>${r.status === 'Ativa' ? `<div class="actions"><button class="btn small danger" data-cancelar="${r.id}">Cancelar reserva</button></div>` : ''}</div>`).join('') || '<div class="empty">Nenhuma reserva encontrada.</div>';
 
   document.querySelectorAll<HTMLElement>('[data-cancelar]').forEach((botao) => {
-    botao.addEventListener('click', () => {
+    botao.addEventListener('click', async () => {
       const reserva = reservas.find((item) => item.id === Number(botao.dataset.cancelar));
 
-      if (reserva && usuarioAtual) {
+      if (!reserva || !usuarioAtual) return;
+
+      try {
+        await apiRequest(`/api/reservas/${reserva.id}/cancelar`, {
+          method: 'PATCH',
+        });
+
         usuarioAtual.cancelarReserva(reserva);
+        await carregarDadosPainel();
         renderPainel();
+      } catch (erro) {
+        mostrar(erro instanceof Error ? erro.message : 'Erro ao cancelar reserva.');
       }
     });
   });
@@ -351,7 +411,7 @@ function renderTudo(): void {
   renderReservas();
 }
 
-function criarReserva(salaId: number): void {
+async function criarReserva(salaId: number): Promise<void> {
   const sala = salas.find((s) => s.id === salaId);
   if (!sala || !usuarioAtual) return;
 
@@ -377,15 +437,18 @@ function criarReserva(salaId: number): void {
   }
 
   try {
-    const reserva = usuarioAtual.reservarSala(
-      proximoIdReserva++,
-      data,
-      inicio,
-      fim,
-      sala,
-      reservas
-    );
-    reservas.push(reserva);
+    await apiRequest<ReservaAPI>('/api/reservas', {
+      method: 'POST',
+      body: JSON.stringify({
+        salaId: sala.id,
+        usuarioId: usuarioAtual.id,
+        data,
+        horaInicio: inicio,
+        horaFim: fim,
+      }),
+    });
+
+    await carregarDadosPainel();
     renderPainel();
   } catch (erro) {
     mostrar(erro instanceof Error ? erro.message : 'Não foi possível criar a reserva.');
@@ -396,29 +459,35 @@ function bindAdmin(): void {
   const administrador = obterAdministradorAtual();
   if (!administrador) return;
 
-  document.querySelector<HTMLFormElement>('#formSala')?.addEventListener('submit', (e) => {
+  document.querySelector<HTMLFormElement>('#formSala')?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
     const nome = document.querySelector<HTMLInputElement>('#nomeSala')!.value.trim();
     const capacidade = Number(document.querySelector<HTMLInputElement>('#capacidade')!.value);
-    const recursos = Array.from(
+    const recursosSelecionados = Array.from(
       document.querySelectorAll<HTMLInputElement>('input[name="recursos"]:checked')
-    ).map((input) => new Recurso(proximoIdRecurso++, input.value));
+    ).map((input) => input.value);
     const ativa = document.querySelector<HTMLInputElement>('#ativaSala')!.checked;
 
-    const novaSala = administrador.cadastrarSala(
-      proximoIdSala++,
-      nome,
-      capacidade,
-      ativa,
-      recursos
-    );
+    try {
+      await apiRequest<SalaAPI>('/api/salas', {
+        method: 'POST',
+        body: JSON.stringify({
+          nome,
+          capacidade,
+          ativa,
+          recursos: recursosSelecionados,
+        }),
+      });
 
-    salas.push(novaSala);
-    renderPainel();
+      await carregarDadosPainel();
+      renderPainel();
+    } catch (erro) {
+      mostrar(erro instanceof Error ? erro.message : 'Erro ao cadastrar sala.');
+    }
   });
 
-  document.querySelector<HTMLFormElement>('#formUsuario')?.addEventListener('submit', (e) => {
+  document.querySelector<HTMLFormElement>('#formUsuario')?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
     const nome = document.querySelector<HTMLInputElement>('#nomeUsuario')!.value.trim();
@@ -426,16 +495,22 @@ function bindAdmin(): void {
     const senha = document.querySelector<HTMLInputElement>('#senhaUsuario')!.value;
     const tipo = document.querySelector<HTMLSelectElement>('#tipoUsuario')!.value as TipoUsuario;
 
-    const novoUsuario = administrador.cadastrar(
-      proximoIdUsuario++,
-      nome,
-      email,
-      senha,
-      tipo
-    );
+    try {
+      await apiRequest<UsuarioAPI>('/api/usuarios', {
+        method: 'POST',
+        body: JSON.stringify({
+          nome,
+          email,
+          senha,
+          tipo,
+        }),
+      });
 
-    usuarios.push(novoUsuario);
-    renderPainel();
+      await carregarDadosPainel();
+      renderPainel();
+    } catch (erro) {
+      mostrar(erro instanceof Error ? erro.message : 'Erro ao cadastrar usuário.');
+    }
   });
 
   renderTudo();
