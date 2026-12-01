@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import { pool } from './db';
 
 const app = express();
@@ -7,6 +8,24 @@ const port = Number(process.env.PORT) || 3000;
 
 app.use(cors());
 app.use(express.json());
+
+type TipoUsuario = 'Administrador' | 'Usuário Comum';
+
+function gerarHashSenha(senha: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(senha, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verificarSenha(senha: string, hashArmazenado: string): boolean {
+  const partes = hashArmazenado.split(':');
+  if (partes.length !== 2) return false;
+  const [salt, hashOriginal] = partes;
+  const hashTentativa = crypto.scryptSync(senha, salt, 64);
+  const bufferOriginal = Buffer.from(hashOriginal, 'hex');
+  if (hashTentativa.length !== bufferOriginal.length) return false;
+  return crypto.timingSafeEqual(hashTentativa, bufferOriginal);
+}
 
 function horaParaMinutos(hora: string): number {
   const partes = hora.split(':').map(Number);
@@ -17,12 +36,126 @@ function horaParaMinutos(hora: string): number {
   return h * 60 + m;
 }
 
+async function garantirUsuariosIniciais(): Promise<void> {
+  const padroes: Array<{
+    nome: string;
+    email: string;
+    senha: string;
+    tipo: TipoUsuario;
+  }> = [
+    {
+      nome: 'Administrador MeetSync',
+      email: 'admin@meetsync.com',
+      senha: process.env.ADMIN_DEMO_PASSWORD || 'admin123',
+      tipo: 'Administrador',
+    },
+    {
+      nome: 'Usuário Demonstração',
+      email: 'usuario@meetsync.com',
+      senha: process.env.USER_DEMO_PASSWORD || 'usuario123',
+      tipo: 'Usuário Comum',
+    },
+  ];
+
+  for (const item of padroes) {
+    const existente = await pool.query(
+      'SELECT id FROM usuarios WHERE LOWER(email) = LOWER($1)',
+      [item.email]
+    );
+    if (existente.rows.length === 0) {
+      await pool.query(
+        `INSERT INTO usuarios (nome, email, senha_hash, tipo)
+         VALUES ($1, $2, $3, $4)`,
+        [item.nome, item.email.toLowerCase(), gerarHashSenha(item.senha), item.tipo]
+      );
+    }
+  }
+}
+
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
     res.json({ ok: true, banco: 'conectado' });
   } catch {
     res.status(500).json({ ok: false, erro: 'Falha ao conectar no banco de dados.' });
+  }
+});
+
+app.get('/api/usuarios', async (_req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT id, nome, email, tipo FROM usuarios ORDER BY id ASC'
+    );
+    res.json(result.rows);
+  } catch {
+    res.status(500).json({ erro: 'Erro ao buscar usuários.' });
+  }
+});
+
+app.post('/api/usuarios', async (req, res) => {
+  const nome = String(req.body?.nome ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const senha = String(req.body?.senha ?? '');
+  const tipo = req.body?.tipo === 'Administrador' ? 'Administrador' : 'Usuário Comum';
+
+  if (!nome || !email || senha.length < 4) {
+    res.status(400).json({ erro: 'Informe nome, e-mail e senha (mínimo 4 caracteres).' });
+    return;
+  }
+
+  try {
+    const senhaHash = gerarHashSenha(senha);
+    const result = await pool.query(
+      `INSERT INTO usuarios (nome, email, senha_hash, tipo)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, nome, email, tipo`,
+      [nome, email, senhaHash, tipo]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (error: unknown) {
+    const pgErr = error as { code?: string };
+    if (pgErr.code === '23505') {
+      res.status(409).json({ erro: 'Já existe um usuário cadastrado com esse e-mail.' });
+      return;
+    }
+    res.status(500).json({ erro: 'Erro ao cadastrar usuário.' });
+  }
+});
+
+app.post('/api/login', async (req, res) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const senha = String(req.body?.senha ?? '');
+
+  if (!email || !senha) {
+    res.status(400).json({ erro: 'Informe e-mail e senha.' });
+    return;
+  }
+
+  try {
+    const result = await pool.query(
+      'SELECT id, nome, email, senha_hash, tipo FROM usuarios WHERE LOWER(email) = LOWER($1)',
+      [email]
+    );
+
+    if (result.rows.length === 0) {
+      res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
+      return;
+    }
+
+    const usuario = result.rows[0];
+    if (!verificarSenha(senha, usuario.senha_hash)) {
+      res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
+      return;
+    }
+
+    res.json({
+      id: usuario.id,
+      nome: usuario.nome,
+      email: usuario.email,
+      tipo: usuario.tipo,
+    });
+  } catch {
+    res.status(500).json({ erro: 'Erro ao realizar login.' });
   }
 });
 
@@ -390,6 +523,11 @@ app.patch('/api/reservas/:id/cancelar', async (req, res) => {
   }
 });
 
-app.listen(port, () => {
-  console.log(`Servidor MeetSync rodando na porta ${port}`);
-});
+async function iniciarServidor(): Promise<void> {
+  await garantirUsuariosIniciais();
+  app.listen(port, () => {
+    console.log(`Servidor MeetSync rodando na porta ${port}`);
+  });
+}
+
+void iniciarServidor();
