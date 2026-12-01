@@ -122,6 +122,40 @@ app.post('/api/usuarios', async (req, res) => {
   }
 });
 
+app.delete('/api/usuarios/:id', async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ erro: 'ID de usuário inválido.' });
+    return;
+  }
+
+  try {
+    const resultado = await pool.query(
+      'DELETE FROM usuarios WHERE id = $1 RETURNING id, nome, email, tipo',
+      [id]
+    );
+
+    if (resultado.rowCount === 0) {
+      res.status(404).json({ erro: 'Usuário não encontrado.' });
+      return;
+    }
+
+    res.json({ ok: true, removido: resultado.rows[0] });
+  } catch (err: unknown) {
+    const pgErr = err as { code?: string };
+    if (pgErr?.code === '23503') {
+      res.status(409).json({
+        erro: 'Não é possível excluir um usuário que possui reservas vinculadas.',
+      });
+      return;
+    }
+
+    console.error('Erro ao excluir usuário:', err);
+    res.status(500).json({ erro: 'Erro interno ao excluir usuário.' });
+  }
+});
+
 app.post('/api/login', async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase();
   const senha = String(req.body?.senha ?? '');
