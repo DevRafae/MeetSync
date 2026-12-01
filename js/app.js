@@ -280,6 +280,25 @@ function renderUsuario() {
   return `<article class="panel full"><div class="panel-head"><div><h2>Salas disponíveis</h2><p>Você pode reservar somente salas ativas.</p></div></div><div id="salas" class="room-list room-grid"></div></article><article class="panel full"><div class="panel-head"><div><h2>Minhas reservas</h2><p>Consulte ou cancele seus próprios agendamentos.</p></div></div><div id="reservas" class="reservation-list"></div></article>`;
 }
 
+function renderRodapeHorarios(salaId) {
+  const ativasDaSala = reservas.filter(
+    (r) => r.sala.id === salaId && r.status === 'Ativa'
+  );
+
+  if (ativasDaSala.length === 0) {
+    return `<div class="room-slots"><small>Horários reservados: nenhum no momento</small></div>`;
+  }
+
+  const itens = ativasDaSala
+    .map(
+      (r) =>
+        `<span class="chip">${escapar(dataBR(r.data))} · ${escapar(r.horaInicio)}–${escapar(r.horaFim)}</span>`
+    )
+    .join('');
+
+  return `<div class="room-slots"><small>Horários já reservados:</small><div class="chips">${itens}</div></div>`;
+}
+
 function renderSalas() {
   const lista = document.querySelector('#salas');
   if (!lista) return;
@@ -288,7 +307,7 @@ function renderSalas() {
     ? salas
     : salas.filter((sala) => sala.ativa);
 
-  lista.innerHTML = visiveis.map((sala) => `<div class="room-card"><div class="room-top"><div><h3>${escapar(sala.nome)}</h3><p>Capacidade para ${sala.capacidade} pessoas</p></div><span class="badge ${sala.ativa ? 'active' : 'cancelled'}">${sala.ativa ? 'Ativa' : 'Inativa'}</span></div><div class="chips">${sala.consultarRecursos().map((r) => `<span class="chip">${escapar(r.descricao)}</span>`).join('') || '<span class="chip">Sem recursos</span>'}</div><div class="actions">${usuarioAtual?.ehAdministrador() ? `<button class="btn small ${sala.ativa ? 'danger' : 'ghost'}" data-toggle="${sala.id}">${sala.ativa ? 'Inativar' : 'Ativar'} sala</button>` : `<button class="btn small primary" data-reservar="${sala.id}">Reservar</button>`}</div></div>`).join('') || '<div class="empty">Nenhuma sala disponível.</div>';
+  lista.innerHTML = visiveis.map((sala) => `<div class="room-card"><div class="room-top"><div><h3>${escapar(sala.nome)}</h3><p>Capacidade para ${sala.capacidade} pessoas</p></div><span class="badge ${sala.ativa ? 'active' : 'cancelled'}">${sala.ativa ? 'Ativa' : 'Inativa'}</span></div><div class="chips">${sala.consultarRecursos().map((r) => `<span class="chip">${escapar(r.descricao)}</span>`).join('') || '<span class="chip">Sem recursos</span>'}</div>${renderRodapeHorarios(sala.id)}<div class="actions">${usuarioAtual?.ehAdministrador() ? `<button class="btn small ${sala.ativa ? 'danger' : 'ghost'}" data-toggle="${sala.id}">${sala.ativa ? 'Inativar' : 'Ativar'} sala</button>` : `<button class="btn small primary" data-reservar="${sala.id}">Reservar</button>`}</div></div>`).join('') || '<div class="empty">Nenhuma sala disponível.</div>';
 
   document.querySelectorAll('[data-toggle]').forEach((botao) => {
     botao.addEventListener('click', async () => {
