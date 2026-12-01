@@ -347,10 +347,45 @@ function renderSalas() {
 
 function renderUsuarios() {
   const lista = document.querySelector('#usuarios');
+  if (!lista) return;
 
-  if (lista) {
-    lista.innerHTML = usuarios.map((u) => `<div class="reservation-card"><div class="room-top"><div><strong>${escapar(u.nome)}</strong><p>${escapar(u.email)}</p></div><span class="badge ${u.ehAdministrador() ? 'active' : 'cancelled'}">${escapar(u.tipo)}</span></div></div>`).join('');
-  }
+  const podeExcluir = usuarioAtual?.ehAdministrador();
+
+  lista.innerHTML = usuarios
+    .map((u) => {
+      const ehProprioUsuario = usuarioAtual && u.id === usuarioAtual.id;
+      const botaoExcluir =
+        podeExcluir && !ehProprioUsuario
+          ? `<div class="actions"><button class="btn small danger" data-excluir-usuario="${u.id}">Excluir usuário</button></div>`
+          : '';
+
+      return `<div class="reservation-card"><div class="room-top"><div><strong>${escapar(u.nome)}</strong><p>${escapar(u.email)}</p></div><span class="badge ${u.ehAdministrador() ? 'active' : 'cancelled'}">${escapar(u.tipo)}</span></div>${botaoExcluir}</div>`;
+    })
+    .join('');
+
+  document.querySelectorAll('[data-excluir-usuario]').forEach((botao) => {
+    botao.addEventListener('click', async () => {
+      const id = Number(botao.dataset.excluirUsuario);
+      const alvo = usuarios.find((item) => item.id === id);
+      if (!alvo) return;
+
+      const confirmar = window.confirm(
+        `Deseja realmente excluir o usuário "${alvo.nome}" (${alvo.email})?`
+      );
+      if (!confirmar) return;
+
+      try {
+        await apiRequest(`/api/usuarios/${id}`, {
+          method: 'DELETE',
+        });
+
+        await carregarDadosPainel();
+        renderPainel();
+      } catch (erro) {
+        mostrar(erro instanceof Error ? erro.message : 'Erro ao excluir usuário.');
+      }
+    });
+  });
 }
 
 function renderReservas() {
