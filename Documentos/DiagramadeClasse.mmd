@@ -4,7 +4,7 @@ classDiagram
         +string nome
         +string email
         +string tipo
-        +cadastrar()
+        +ehAdministrador()
         +consultarDisponibilidade(data, horario)
         +reservarSala()
         +cancelarReserva()
@@ -22,7 +22,7 @@ classDiagram
         +int capacidade
         +boolean ativa
         +consultarRecursos()
-        +alterarStatus()
+        +alterarStatus(ativa)
     }
 
     class Recurso {
